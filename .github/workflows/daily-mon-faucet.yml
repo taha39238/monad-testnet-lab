@@ -1,0 +1,79 @@
+name: Daily Monad Testnet MON Faucet
+
+on:
+  schedule:
+    # Runs daily at 07:00 UTC (10:00 Europe/Istanbul)
+    - cron: "0 7 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  claim-faucet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Balance and Claim 1 MON (Public Address Only)
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          ADDRESS = "0x6DD3Cb7918F9B77506345D4C341898C541D8F08b"
+          RPC_URL = "https://testnet-rpc.monad.xyz"
+          FAUCET_URL = "https://agents.devnads.com/v1/faucet"
+          HEADERS = {
+              "Content-Type": "application/json",
+              "User-Agent": "monad-testnet-lab-faucet/1.0",
+          }
+
+          def get_balance_mon() -> float:
+              payload = json.dumps({
+                  "jsonrpc": "2.0",
+                  "method": "eth_getBalance",
+                  "params": [ADDRESS, "latest"],
+                  "id": 1,
+              }).encode("utf-8")
+              req = urllib.request.Request(RPC_URL, data=payload, headers=HEADERS, method="POST")
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+              return int(data["result"], 16) / 1e18
+
+          before_mon = get_balance_mon()
+          print(f"Address: {ADDRESS}")
+          print(f"Before balance: {before_mon:.6f} MON")
+
+          status_code = 0
+          body_text = ""
+          claim_req = urllib.request.Request(
+              FAUCET_URL,
+              data=json.dumps({"chainId": 10143, "address": ADDRESS}).encode("utf-8"),
+              headers=HEADERS,
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(claim_req, timeout=30) as resp:
+                  status_code = resp.status
+                  body_text = resp.read().decode("utf-8", errors="replace")
+          except urllib.error.HTTPError as err:
+              status_code = err.code
+              body_text = err.read().decode("utf-8", errors="replace")
+
+          print(f"Faucet HTTP {status_code}: {body_text}")
+          after_mon = get_balance_mon()
+          print(f"After balance: {after_mon:.6f} MON")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"### Daily Monad Testnet Faucet\n")
+                  fh.write(f"- **Address:** `{ADDRESS}`\n")
+                  fh.write(f"- **Before:** `{before_mon:.6f} MON`\n")
+                  fh.write(f"- **Faucet Status:** `HTTP {status_code}` `{body_text}`\n")
+                  fh.write(f"- **After:** `{after_mon:.6f} MON`\n")
+
+          if status_code not in (200, 201, 429):
+              sys.exit(1)
